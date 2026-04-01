@@ -2,6 +2,7 @@ import {
 	NoColorSpace,
 	DoubleSide,
 	Color,
+	Matrix4,
 } from 'three';
 
 import {
@@ -327,6 +328,8 @@ class USDZExporter {
 
 }
 
+const _instanceMatrix = new Matrix4();
+
 function getName( object, namesSet ) {
 
 	let name = object.name;
@@ -461,12 +464,19 @@ function buildHierarchy( object, parentNode, materials, usedNames, files, option
 
 				}
 
-				childNode = buildMesh(
-					child,
-					geometry,
-					materials[ material.uuid ],
-					usedNames
-				);
+				childNode = child.isInstancedMesh
+					? buildInstancedMesh(
+						child,
+						geometry,
+						materials[ material.uuid ],
+						usedNames
+					)
+					: buildMesh(
+						child,
+						geometry,
+						materials[ material.uuid ],
+						usedNames
+					);
 
 			} else {
 
@@ -498,11 +508,9 @@ function buildHierarchy( object, parentNode, materials, usedNames, files, option
 
 }
 
-function buildXform( object, usedNames ) {
+function buildXform( object, usedNames, matrix = object.matrix, name = getName( object, usedNames ) ) {
 
-	const name = getName( object, usedNames );
-
-	if ( object.matrix.determinant() < 0 ) {
+	if ( matrix.determinant() < 0 ) {
 
 		console.warn(
 			'THREE.USDZExporter: USDZ does not support negative scales',
@@ -513,7 +521,7 @@ function buildXform( object, usedNames ) {
 
 	const node = new USDNode( name, 'Xform' );
 
-	if ( object.pivot !== null ) {
+	if ( matrix === object.matrix && object.pivot !== null ) {
 
 		// Export with pivot using separate transform ops
 		const p = object.position;
@@ -530,7 +538,7 @@ function buildXform( object, usedNames ) {
 	} else {
 
 		// Export as single transform matrix
-		const transform = buildMatrix( object.matrix );
+		const transform = buildMatrix( matrix );
 		node.addProperty( `matrix4d xformOp:transform = ${transform}` );
 		node.addProperty( 'uniform token[] xformOpOrder = ["xformOp:transform"]' );
 
@@ -540,9 +548,7 @@ function buildXform( object, usedNames ) {
 
 }
 
-function buildMesh( object, geometry, material, usedNames ) {
-
-	const node = buildXform( object, usedNames );
+function buildMesh( object, geometry, material, usedNames, node = buildXform( object, usedNames ) ) {
 
 	node.addMetadata(
 		'prepend references',
@@ -553,6 +559,36 @@ function buildMesh( object, geometry, material, usedNames ) {
 	node.addProperty(
 		`rel material:binding = </Materials/Material_${material.id}>`
 	);
+
+	return node;
+
+}
+
+function buildInstancedMesh( object, geometry, material, usedNames ) {
+
+	const node = buildXform( object, usedNames );
+
+	for ( let i = 0; i < object.count; i ++ ) {
+
+		object.getMatrixAt( i, _instanceMatrix );
+
+		const instanceNode = buildXform(
+			object,
+			usedNames,
+			_instanceMatrix,
+			getName(
+				{
+					name: `${object.name || 'Object'}_instance_${i}`,
+					isCamera: false,
+					id: object.id,
+				},
+				usedNames
+			)
+		);
+
+		node.addChild( buildMesh( object, geometry, material, usedNames, instanceNode ) );
+
+	}
 
 	return node;
 

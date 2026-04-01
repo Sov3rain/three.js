@@ -6,10 +6,14 @@ import {
 } from '../../../../examples/jsm/libs/fflate.module.js';
 import {
 	BoxGeometry,
+	InstancedMesh,
+	Matrix4,
 	Mesh,
 	MeshStandardMaterial,
+	Quaternion,
 	Scene,
 	SphereGeometry,
+	Vector3,
 } from '../../../../src/Three.js';
 
 function isValidUSDA( usda ) {
@@ -249,6 +253,79 @@ export default QUnit.module( 'Addons', () => {
 					assert.closeTo( importedMesh.material.metalness, mesh.material.metalness, tolerance, 'Material metalness matches' );
 
 				}
+
+			} );
+
+			QUnit.test( 'export instanced mesh transforms', async ( assert ) => {
+
+				const exporter = new USDZExporter();
+
+				const scene = new Scene();
+				const geometry = new BoxGeometry( 1, 1, 1 );
+				const material = new MeshStandardMaterial( {
+					color: 0xffaa00,
+				} );
+				const mesh = new InstancedMesh( geometry, material, 2 );
+				mesh.name = 'instances';
+				mesh.position.set( 3, 4, 5 );
+				mesh.quaternion.setFromAxisAngle( new Vector3( 0, 1, 0 ), Math.PI / 3 );
+				mesh.scale.set( 2, 1.5, 1 );
+
+				const instanceMatrix0 = new Matrix4().compose(
+					new Vector3( 1, 2, 3 ),
+					new Quaternion().setFromAxisAngle( new Vector3( 0, 0, 1 ), Math.PI / 4 ),
+					new Vector3( 1, 2, 1 )
+				);
+				const instanceMatrix1 = new Matrix4().compose(
+					new Vector3( - 2, 0.5, 1 ),
+					new Quaternion().setFromAxisAngle( new Vector3( 1, 0, 0 ), Math.PI / 6 ),
+					new Vector3( 0.5, 0.5, 0.5 )
+				);
+
+				mesh.setMatrixAt( 0, instanceMatrix0 );
+				mesh.setMatrixAt( 1, instanceMatrix1 );
+
+				scene.add( mesh );
+				scene.updateMatrixWorld( true );
+
+				const exportResult = await exporter.parseAsync( scene );
+				const importedScene = new USDLoader().parse( exportResult.buffer );
+
+				const tolerance = 0.000001;
+				const expectedPosition = new Vector3();
+				const expectedQuaternion = new Quaternion();
+				const expectedScale = new Vector3();
+
+				const assertLocalTransform = ( object, matrix, label ) => {
+
+					matrix.decompose(
+						expectedPosition,
+						expectedQuaternion,
+						expectedScale
+					);
+
+					assert.ok( object, `${label} exists` );
+					assert.closeTo( object.position.x, expectedPosition.x, tolerance, `${label} position x matches` );
+					assert.closeTo( object.position.y, expectedPosition.y, tolerance, `${label} position y matches` );
+					assert.closeTo( object.position.z, expectedPosition.z, tolerance, `${label} position z matches` );
+					assert.closeTo( object.scale.x, expectedScale.x, tolerance, `${label} scale x matches` );
+					assert.closeTo( object.scale.y, expectedScale.y, tolerance, `${label} scale y matches` );
+					assert.closeTo( object.scale.z, expectedScale.z, tolerance, `${label} scale z matches` );
+
+					const quaternionDot = Math.abs( object.quaternion.dot( expectedQuaternion ) );
+					assert.closeTo( quaternionDot, 1, tolerance, `${label} rotation matches` );
+
+				};
+
+				const importedMesh = importedScene.getObjectByName( 'instances' );
+				const importedInstance0 = importedScene.getObjectByName( 'instances_instance_0' );
+				const importedInstance1 = importedScene.getObjectByName( 'instances_instance_1' );
+
+				assertLocalTransform( importedMesh, mesh.matrix, 'instanced mesh container' );
+				assert.equal( importedInstance0.parent, importedMesh, 'instance 0 remains under the instanced mesh container' );
+				assert.equal( importedInstance1.parent, importedMesh, 'instance 1 remains under the instanced mesh container' );
+				assertLocalTransform( importedInstance0, instanceMatrix0, 'instance 0' );
+				assertLocalTransform( importedInstance1, instanceMatrix1, 'instance 1' );
 
 			} );
 
